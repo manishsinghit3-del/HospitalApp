@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec > >(tee -a /var/log/hospital-api-bootstrap.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install -y ca-certificates curl gnupg git python3 python3-venv python3-pip unixodbc unixodbc-dev
+
+install -d -m 0755 /usr/share/keyrings
+curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+  | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+chmod a+r /usr/share/keyrings/microsoft-prod.gpg
+. /etc/os-release
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/$VERSION_ID/prod $VERSION_CODENAME main" \
+  > /etc/apt/sources.list.d/mssql-release.list
+apt-get update
+ACCEPT_EULA=Y apt-get install -y msodbcsql18
+
+install -d -m 0755 /opt/hospital-api
+git -C /opt/hospital-api init
+git -C /opt/hospital-api remote add origin "${backend_repository_url}"
+git -C /opt/hospital-api fetch --depth 1 origin "${backend_repository_ref}"
+git -C /opt/hospital-api checkout --detach FETCH_HEAD
+
+python3 -m venv /opt/hospital-api/venv
+/opt/hospital-api/venv/bin/pip install --upgrade pip
+/opt/hospital-api/venv/bin/pip install -r /opt/hospital-api/requirements.txt
+/opt/hospital-api/venv/bin/pip install "azure-identity>=1.15,<2" "azure-keyvault-secrets>=4.8,<5"
+
+cat > /opt/hospital-api/start.py <<'PYTHON'
+import os
+import sys
+
+from azure.identity import ManagedIdentityCredential
+from azure.keyvault.secrets import SecretClient
+
+
+def odbc_value(value):
+    return "{" + value.replace("}", "}}") + "}"
+
+
+client = SecretClient(
+    vault_url=os.environ["KEY_VAULT_URI"],
+    credential=ManagedIdentityCredential(),
+)
+username = client.get_secret(os.environ["DB_USERNAME_SECRET_NAME"]).value
+password = client.get_secret(os.environ["DB_PASSWORD_SECRET_NAME"]).value
+
+os.environ["CONNECTION_STRING"] = (
+    "Driver={ODBC Driver 18 for SQL Server};"
+    f"Server=tcp:{os.environ['SQL_SERVER_FQDN']},1433;"
+    f"Database={odbc_value(os.environ['SQL_DATABASE_NAME'])};"
+    f"Uid={odbc_value(username)};"
+    f"Pwd={odbc_value(password)};"
+    "Encrypt=yes;TrustServerCertificate=no;Connection Timeout=30;"
+)
+
+os.execv(
+    sys.executable,
+    [sys.executable, "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"],
+)
+PYTHON
+
+id -u hospitalapi >/dev/null 2>&1 || useradd --system --home /opt/hospital-api --shell /usr/sbin/nologin hospitalapi
+chown -R root:hospitalapi /opt/hospital-api
+chmod -R u=rwX,g=rX,o= /opt/hospital-api
+
+cat > /etc/systemd/system/hospital-api.service <<'SERVICE'
+[Unit]
+Description=Hospital Management API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hospitalapi
+Group=hospitalapi
+WorkingDirectory=/opt/hospital-api
+Environment=KEY_VAULT_URI=${key_vault_uri}
+Environment=DB_USERNAME_SECRET_NAME=${database_username_secret_name}
+Environment=DB_PASSWORD_SECRET_NAME=${database_password_secret_name}
+Environment=SQL_SERVER_FQDN=${sql_server_fqdn}
+Environment=SQL_DATABASE_NAME=${sql_database_name}
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/hospital-api/venv/bin/python /opt/hospital-api/start.py
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+systemctl daemon-reload
+systemctl enable --now hospital-api.service
