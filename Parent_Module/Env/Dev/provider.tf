@@ -1,4 +1,12 @@
 terraform {
+  backend "azurerm" {
+    resource_group_name  = "rg-name"        # -> Resource group mein dalein
+    storage_account_name = "storageaccount"  # -> Storage account mein dalein
+    container_name       = "tfstate"              # -> Container mein dalein
+    key                  = "dev.terraform.tfstate"# -> Key mein dalein
+  }
+}
+
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
