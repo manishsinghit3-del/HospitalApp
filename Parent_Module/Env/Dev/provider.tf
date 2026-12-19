@@ -7,12 +7,12 @@ terraform {
     use_azuread_auth     = false
   }
   
-  required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
-    }
+ required_providers {
+  azurerm = {
+    source  = "hashicorp/azurerm"
+    version = "~> 5.0"
   }
+}
 }
 
 provider "azurerm" {
