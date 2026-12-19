@@ -30,7 +30,7 @@ This project provisions the Azure infrastructure for a To-Do application. It sep
                                    v
                          Backend Linux VM
                              Python API
-                            /                                    v           v
+                            /           \                         v           v
                      Azure Key Vault   Azure SQL Database
                      (DB credentials)  (application data)
 
