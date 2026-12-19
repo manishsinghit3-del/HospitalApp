@@ -5,7 +5,7 @@ terraform {
     container_name       = "tfstate"              # -> Container mein dalein
     key                  = "dev.terraform.tfstate"# -> Key mein dalein
   }
-}
+
 
   required_providers {
     azurerm = {
